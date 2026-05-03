@@ -70,6 +70,11 @@ struct DeviceInfo_IU891A
         strprintf(&uids, "%08x", uid);
         return true;
     }
+
+    bool isIM891A()
+    {
+        return module_type == 0x6d;
+    }
 };
 
 struct WMBusAddressInfo_IU891A
@@ -646,6 +651,13 @@ bool WMBusIU891A::getDeviceInfo()
 
     verbose("(iu891a) device info: %s\n", device_info_.str().c_str());
 
+    if (device_info_.isIM891A())
+    {
+        device_wmbus_address_.id = device_info_.uid;
+        loaded_device_info_ = true;
+        return true;
+    }
+
     body.clear();
     request.clear();
     buildRequest(SAP_WMBUSGW_ID, WMBUSGW_GET_WMBUS_ADDRESS_REQ, body, request);
@@ -811,6 +823,17 @@ AccessCheck detectIU891A(Detected *detected, shared_ptr<SerialCommunicationManag
 
     debug("(iu891a) info: %s\n", di.str().c_str());
 
+    if (di.isIM891A())
+    {
+        serial->close();
+
+        detected->setAsFound(di.uids, BusDeviceType::DEVICE_IU891A, 115200, false, detected->specified_device.linkmodes);
+
+        verbose("(iu891a) are you there? yes %s\n", di.uids.c_str());
+
+        return AccessCheck::AccessOK;
+    }
+
     body.clear();
     request.clear();
     buildRequest(SAP_WMBUSGW_ID, WMBUSGW_GET_WMBUS_ADDRESS_REQ, body, request);
@@ -931,7 +954,8 @@ void WMBusIU891A::handleWMbusGateway(int msgid, vector<uchar> &payload)
             int rssi_dbm;
 
             extractFrame(payload, &rssi_dbm, &frame);
-            AboutTelegram about("iu891a["+cached_device_id_+"]", rssi_dbm, LinkMode::UNKNOWN, FrameType::WMBUS);
+            string device_name = device_info_.isIM891A() ? "im891a" : "iu891a";
+            AboutTelegram about(device_name+"["+cached_device_id_+"]", rssi_dbm, LinkMode::UNKNOWN, FrameType::WMBUS);
             handleTelegram(about, frame);
             return;
         }
