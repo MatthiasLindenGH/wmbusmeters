@@ -36,13 +36,13 @@ using namespace std;
 
 struct DeviceInfo_IU891A
 {
-    uchar module_type; // 109=0x6d=iM891A-XL 110=0x6e=iU891A-XL 163=0xa3=iM881A-XL 113=0x71=iU893-XL
-    uint32_t uid;
+    uchar module_type {}; // 109=0x6d=iM891A-XL 110=0x6e=iU891A-XL 163=0xa3=iM881A-XL 113=0x71=iU893-XL
+    uint32_t uid {};
     string uids;
     string product_type;
     string product_id;
 
-    string str()
+    string str() const
     {
         string s;
 /*        s += "status=";
@@ -71,7 +71,7 @@ struct DeviceInfo_IU891A
         return true;
     }
 
-    bool isIM891A()
+    bool isIM891A() const
     {
         return module_type == 0x6d;
     }
@@ -296,7 +296,7 @@ struct WMBusIU891A : public BusDeviceCommonImplementation
                                         int *status_out,
                                         int *rssi_dbm);
 
-    static void extractFrame(vector<uchar> &payload, int *rssi_dbm, vector<uchar> *frame);
+    static bool extractFrame(vector<uchar> &payload, int *rssi_dbm, vector<uchar> *frame);
 
 private:
 
@@ -508,16 +508,17 @@ bool WMBusIU891A::deviceSetLinkModes(LinkModeSet lms)
     return true;
 }
 
-void WMBusIU891A::extractFrame(vector<uchar> &payload, int *rssi_dbm, vector<uchar> *frame)
+bool WMBusIU891A::extractFrame(vector<uchar> &payload, int *rssi_dbm, vector<uchar> *frame)
 {
     // Serial data from dongle:
     // C0_09_20_9F436D38_00_00_02_E7_1844AE4C4455223368077A55000000041389E20100023B0000_AF59_C0
     // Payload:
     //          9F436D38_00_00_02_E7_1844AE4C4455223368077A55000000041389E20100023B0000
-    if (payload.size() < 10) return;
+    if (payload.size() < 10) return false;
     *rssi_dbm = (int8_t)payload[7];
     frame->clear();
     frame->insert(frame->begin(), payload.begin()+8, payload.end());
+    return true;
 }
 
 FrameStatus WMBusIU891A::checkIU891AFrame(vector<uchar> &data,
@@ -647,7 +648,8 @@ bool WMBusIU891A::getDeviceInfo()
     if (!ok) return false; // timeout
 
     // Now device info response is in response_ vector.
-    device_info_.decode(response_);
+    ok = device_info_.decode(response_);
+    if (!ok) return false;
 
     verbose("(iu891a) device info: %s\n", device_info_.str().c_str());
 
@@ -670,7 +672,8 @@ bool WMBusIU891A::getDeviceInfo()
     if (!ok) return false; // timeout
 
     // Now device info response is in response_ vector.
-    device_wmbus_address_.decode(response_);
+    ok = device_wmbus_address_.decode(response_);
+    if (!ok) return false;
 
     loaded_device_info_ = true;
     verbose("(iu891a) device info: %s %s\n", device_wmbus_address_.dongleId().c_str(), device_info_.str().c_str());
@@ -819,7 +822,12 @@ AccessCheck detectIU891A(Detected *detected, shared_ptr<SerialCommunicationManag
     debug("(iu891a) endpoint %02x msg %02x status %02x\n", endpoint_id, msg_id, status_byte);
 
     DeviceInfo_IU891A di;
-    di.decode(payload);
+    bool decoded = di.decode(payload);
+    if (!decoded)
+    {
+        serial->close();
+        return AccessCheck::NoProperResponse;
+    }
 
     debug("(iu891a) info: %s\n", di.str().c_str());
 
@@ -902,7 +910,12 @@ AccessCheck detectIU891A(Detected *detected, shared_ptr<SerialCommunicationManag
     debugPayload("(iu891a) wmbus address response", payload);
 
     WMBusAddressInfo_IU891A wa;
-    wa.decode(payload);
+    decoded = wa.decode(payload);
+    if (!decoded)
+    {
+        serial->close();
+        return AccessCheck::NoProperResponse;
+    }
 
     serial->close();
 
@@ -951,9 +964,13 @@ void WMBusIU891A::handleWMbusGateway(int msgid, vector<uchar> &payload)
         {
             // Invoke common telegram reception code in BusDeviceCommonImplementation.
             vector<uchar> frame;
-            int rssi_dbm;
+            int rssi_dbm = 0;
 
-            extractFrame(payload, &rssi_dbm, &frame);
+            if (!extractFrame(payload, &rssi_dbm, &frame))
+            {
+                warning("(iu891a) received too short wmbus message indication (%zu bytes)\n", payload.size());
+                return;
+            }
             string device_name = device_info_.isIM891A() ? "im891a" : "iu891a";
             AboutTelegram about(device_name+"["+cached_device_id_+"]", rssi_dbm, LinkMode::UNKNOWN, FrameType::WMBUS);
             handleTelegram(about, frame);
